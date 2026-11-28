@@ -7,6 +7,7 @@ import { TableSkeleton } from './Skeleton';
 export type TableColumn<T> = {
   key: string;
   header: string;
+  headerRender?: () => ReactNode;
   render: (row: T) => ReactNode;
   className?: string;
   headerClassName?: string;
@@ -121,7 +122,7 @@ export function DataTable<T extends { id: string }>({
                     column.headerClassName,
                   )}
                 >
-                  {column.header}
+                  {column.headerRender ? column.headerRender() : column.header}
                 </th>
               ))}
             </tr>

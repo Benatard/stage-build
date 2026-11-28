@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FiEdit2, FiPlus, FiTrash2 } from 'react-icons/fi';
 import { Button } from '@/components/ui/Button';
 import { DataTable, type TableColumn } from '@/components/ui/DataTable';
@@ -66,6 +66,8 @@ type EntityManagerProps<T extends { id: string }> = {
   transform?: (values: Record<string, string | boolean>) => Record<string, unknown>;
   onCreateOverride?: (values: Record<string, string | boolean>) => Promise<T | null>;
   onChanged?: () => void;
+  selectable?: boolean;
+  bulkActions?: (selectedRows: T[], clearSelection: () => void) => ReactNode;
 };
 
 function toFormValue(field: EntityField, value: unknown): string | boolean {
@@ -134,6 +136,8 @@ export function EntityManager<T extends { id: string }>({
   transform,
   onCreateOverride,
   onChanged,
+  selectable = false,
+  bulkActions,
 }: EntityManagerProps<T>) {
   const { rows, loading, error, reload } = useForgeTable<T>(table, { order, limit });
   const { create, update, remove, saving } = useCrud(table, {
@@ -149,6 +153,7 @@ export function EntityManager<T extends { id: string }>({
   const [values, setValues] = useState<Record<string, string | boolean>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [creatingOverride, setCreatingOverride] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const filteredRows = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -158,6 +163,42 @@ export function EntityManager<T extends { id: string }>({
       return searchFields(row).toLowerCase().includes(term);
     });
   }, [rows, search, filterRow, searchFields]);
+
+  useEffect(() => {
+    if (!selectable) return;
+    setSelectedIds((current) => {
+      const next = current.filter((id) => rows.some((row) => row.id === id));
+      return next.length === current.length ? current : next;
+    });
+  }, [rows, selectable]);
+
+  const selectedRows = useMemo(
+    () => rows.filter((row) => selectedIds.includes(row.id)),
+    [rows, selectedIds],
+  );
+
+  const allVisibleSelected =
+    filteredRows.length > 0 && filteredRows.every((row) => selectedIds.includes(row.id));
+
+  function toggleSelected(id: string) {
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
+
+  function toggleAllVisible() {
+    const visibleIds = filteredRows.map((row) => row.id);
+    setSelectedIds((current) => {
+      if (allVisibleSelected) {
+        return current.filter((id) => !visibleIds.includes(id));
+      }
+      return Array.from(new Set([...current, ...visibleIds]));
+    });
+  }
+
+  function clearSelection() {
+    setSelectedIds([]);
+  }
 
   function openCreate() {
     const initial: Record<string, string | boolean> = {};
@@ -235,6 +276,34 @@ export function EntityManager<T extends { id: string }>({
   }
 
   const allColumns: TableColumn<T>[] = [
+    ...(selectable
+      ? [
+          {
+            key: 'select',
+            header: 'Sél.',
+            headerRender: () => (
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={toggleAllVisible}
+                className="h-4 w-4 border-stroke text-primary focus:ring-primary/20"
+                aria-label="Tout sélectionner"
+              />
+            ),
+            align: 'center' as const,
+            render: (row: T) => (
+              <input
+                type="checkbox"
+                checked={selectedIds.includes(row.id)}
+                onChange={() => toggleSelected(row.id)}
+                onClick={(event) => event.stopPropagation()}
+                className="h-4 w-4 border-stroke text-primary focus:ring-primary/20"
+                aria-label="Sélectionner la ligne"
+              />
+            ),
+          },
+        ]
+      : []),
     ...columns,
     ...(extraActions
       ? [
@@ -305,6 +374,21 @@ export function EntityManager<T extends { id: string }>({
         />
         {toolbar}
       </div>
+
+      {selectable && selectedRows.length > 0 && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border border-primary/30 bg-primary/5 px-4 py-3 dark:border-primary/30 dark:bg-primary/10">
+          <span className="text-sm font-semibold text-black dark:text-white">
+            {selectedRows.length} enregistrement{selectedRows.length > 1 ? 's' : ''} sélectionné
+            {selectedRows.length > 1 ? 's' : ''}
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {bulkActions?.(selectedRows, clearSelection)}
+            <Button size="sm" variant="outline" onClick={clearSelection}>
+              Effacer la sélection
+            </Button>
+          </div>
+        </div>
+      )}
 
       <div className="card-root border border-stroke dark:border-white/10">
         <DataTable

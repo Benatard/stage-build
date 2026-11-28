@@ -15,7 +15,7 @@ import {
 } from '@/services/inscription.service';
 import { getRememberedPassword, rememberPassword } from '@/services/password-vault';
 import type { Inscription, Stagiaire, User } from '@/types/domain';
-import { notifyError, notifySuccess } from '@/utils/alerts';
+import { confirmAction, notifyError, notifySuccess } from '@/utils/alerts';
 import {
   displayValue,
   downloadExcel,
@@ -68,6 +68,12 @@ type AccountExportRecord = {
 };
 
 type ExportTarget = 'excel' | 'pdf';
+
+type BulkPasswordResult = {
+  stagiaire: Stagiaire;
+  account: User;
+  password: string;
+};
 
 type ExportColumn = {
   key: string;
@@ -361,6 +367,8 @@ export default function InscriptionsPage() {
   const [resetMissingPasswords, setResetMissingPasswords] = useState(true);
   const [exportPeriod, setExportPeriod] = useState({ from: '', to: '' });
   const [exporting, setExporting] = useState(false);
+  const [bulkGenerating, setBulkGenerating] = useState(false);
+  const [bulkPasswords, setBulkPasswords] = useState<BulkPasswordResult[] | null>(null);
 
   function findAccount(stagiaireId: string): User | undefined {
     return data.users.find(
@@ -770,6 +778,67 @@ export default function InscriptionsPage() {
     return result.inscription;
   }
 
+  async function handleGenerateSelectedPasswords(
+    selected: Inscription[],
+    clearSelection: () => void,
+  ) {
+    const targets = selected
+      .map((inscription) => {
+        const stagiaire = data.stagiaires.find((item) => item.id === inscription.stagiaire_id);
+        const account = stagiaire ? findAccount(stagiaire.id) : undefined;
+        return stagiaire && account ? { stagiaire, account } : null;
+      })
+      .filter((target): target is { stagiaire: Stagiaire; account: User } => Boolean(target));
+
+    if (targets.length === 0) {
+      notifyError(
+        'Aucun compte stagiaire',
+        'Aucune des inscriptions sélectionnées ne possède de compte stagiaire.',
+      );
+      return;
+    }
+
+    const confirmed = await confirmAction({
+      title: 'Générer les mots de passe',
+      text: `${targets.length} compte(s) stagiaire recevront un nouveau mot de passe temporaire. Les identifiants précédemment communiqués ne fonctionneront plus.`,
+      confirmText: 'Générer',
+    });
+    if (!confirmed) return;
+
+    setBulkGenerating(true);
+
+    const results: BulkPasswordResult[] = [];
+    let errors = 0;
+
+    for (const target of targets) {
+      try {
+        const password = generateTemporaryPassword();
+        await updateStagiairePassword(target.account.id, password);
+        rememberPassword(user?.id, target.account.id, password);
+        results.push({ stagiaire: target.stagiaire, account: target.account, password });
+      } catch {
+        errors += 1;
+      }
+    }
+
+    setBulkGenerating(false);
+
+    const skipped = selected.length - targets.length;
+
+    if (results.length > 0) {
+      setBulkPasswords(results);
+      clearSelection();
+      notifySuccess(
+        'Mots de passe générés',
+        `${results.length} compte(s) mis à jour${skipped > 0 ? ` · ${skipped} inscription(s) sans compte ignorée(s)` : ''}.`,
+      );
+    }
+
+    if (errors > 0) {
+      notifyError('Génération partielle', `${errors} compte(s) n’ont pas pu être mis à jour.`);
+    }
+  }
+
   const activeExportTarget: ExportTarget = exportTarget ?? 'excel';
   const exportColumns = activeExportTarget === 'pdf' ? pdfExportColumns : excelExportColumns;
   const exportRecords = exportTarget
@@ -803,6 +872,17 @@ export default function InscriptionsPage() {
             .join(' ');
         }}
         onCreateOverride={handleCreate}
+        selectable
+        bulkActions={(selectedRows, clearSelection) => (
+          <Button
+            size="sm"
+            icon={<FiRefreshCw className="h-3.5 w-3.5" />}
+            loading={bulkGenerating}
+            onClick={() => void handleGenerateSelectedPasswords(selectedRows, clearSelection)}
+          >
+            Générer les mots de passe ({selectedRows.length})
+          </Button>
+        )}
         toolbar={
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs text-body dark:text-body-dark">
@@ -1419,6 +1499,84 @@ export default function InscriptionsPage() {
               Le bouton « Envoyer par email » ouvre votre messagerie avec les identifiants
               préremplis. Vérifiez le destinataire avant l’envoi.
             </p>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={Boolean(bulkPasswords)}
+        onClose={() => setBulkPasswords(null)}
+        title="Mots de passe générés"
+        description={
+          bulkPasswords
+            ? `${bulkPasswords.length} compte(s) stagiaire · ${loginUrl}`
+            : undefined
+        }
+        size="lg"
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setBulkPasswords(null)}>
+              Fermer
+            </Button>
+            <Button
+              variant="outline"
+              icon={<FiCopy className="h-4 w-4" />}
+              disabled={!bulkPasswords || bulkPasswords.length === 0}
+              onClick={() =>
+                void copyText(
+                  'Identifiants',
+                  (bulkPasswords ?? [])
+                    .map(
+                      (item) =>
+                        `${fullName(item.stagiaire)} — ${item.account.email} — ${item.password}`,
+                    )
+                    .join('\n'),
+                )
+              }
+            >
+              Tout copier
+            </Button>
+          </>
+        }
+      >
+        {bulkPasswords && (
+          <div className="space-y-4">
+            <div className="space-y-2">
+              {bulkPasswords.map((item) => (
+                <div
+                  key={item.account.id}
+                  className="flex flex-wrap items-center justify-between gap-3 border border-stroke px-4 py-3 dark:border-white/10"
+                >
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-black dark:text-white">
+                      {fullName(item.stagiaire)}
+                    </p>
+                    <p className="break-all text-xs text-body dark:text-body-dark">
+                      {item.account.email}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <code className="border border-stroke bg-gray2 px-3 py-1.5 font-mono text-sm font-bold text-black dark:border-white/10 dark:bg-white/5 dark:text-white">
+                      {item.password}
+                    </code>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      icon={<FiCopy className="h-3.5 w-3.5" />}
+                      onClick={() => void copyText('Mot de passe', item.password)}
+                    >
+                      Copier
+                    </Button>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div className="border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              Ces mots de passe temporaires remplacent les précédents. Communiquez chaque mot de
+              passe uniquement au stagiaire concerné et invitez-le à le modifier après sa première
+              connexion.
+            </div>
           </div>
         )}
       </Modal>
