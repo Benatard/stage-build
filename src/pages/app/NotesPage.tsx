@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { DataTable, type TableColumn } from '@/components/ui/DataTable';
 import { PageHeader, StatCard } from '@/components/ui/Feedback';
 import { Select } from '@/components/ui/Form';
+import { SearchInput } from '@/components/ui/SearchInput';
 import { useAuth } from '@/context/AuthContext';
 import { useForgeTable } from '@/hooks/useForgeTable';
 import { useReferenceData } from '@/hooks/useReferenceData';
@@ -25,6 +26,7 @@ export default function NotesPage() {
   const { data } = useReferenceData();
   const { user } = useAuth();
   const [evaluationId, setEvaluationId] = useState('');
+  const [search, setSearch] = useState('');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [saving, setSaving] = useState(false);
 
@@ -48,6 +50,19 @@ export default function NotesPage() {
       ? data.stagiaires.filter((stagiaire) => ids.has(stagiaire.id))
       : data.stagiaires;
   }, [evaluation, data.stagiaires, data.inscriptions]);
+
+  const visibleStagiaires = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    if (!term) return eligibleStagiaires;
+
+    return eligibleStagiaires.filter((stagiaire) =>
+      [fullName(stagiaire), stagiaire.matricule, stagiaire.email]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+        .includes(term),
+    );
+  }, [eligibleStagiaires, search]);
 
   useEffect(() => {
     const next: Record<string, Draft> = {};
@@ -250,7 +265,10 @@ export default function NotesPage() {
               value: item.id,
               label: `${item.title} · ${formatDate(item.date)} · ${optionLabel(EVALUATION_TYPE_OPTIONS, item.type)}`,
             }))}
-            onChange={(event) => setEvaluationId(event.target.value)}
+            onChange={(event) => {
+              setEvaluationId(event.target.value);
+              setSearch('');
+            }}
           />
           {evaluation && (
             <div className="mt-4 flex flex-wrap gap-4 text-xs text-body dark:text-body-dark">
@@ -280,17 +298,35 @@ export default function NotesPage() {
       </div>
 
       {evaluationId ? (
-        <div className="card-root border border-stroke dark:border-white/10">
-          <DataTable
-            columns={columns}
-            rows={eligibleStagiaires}
-            loading={loading}
-            error={error}
-            onRetry={reload}
-            emptyTitle="Aucun stagiaire éligible"
-            emptyDescription="Aucun stagiaire n’est rattaché à la formation de cette évaluation."
-          />
-        </div>
+        <>
+          <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+            <SearchInput
+              value={search}
+              onChange={setSearch}
+              placeholder="Rechercher un stagiaire (nom, matricule, email)…"
+              className="w-full sm:max-w-sm"
+            />
+            <span className="text-xs text-body dark:text-body-dark">
+              {visibleStagiaires.length} stagiaire{visibleStagiaires.length > 1 ? 's' : ''}
+              {search.trim() ? ` sur ${eligibleStagiaires.length}` : ''}
+            </span>
+          </div>
+          <div className="card-root border border-stroke dark:border-white/10">
+            <DataTable
+              columns={columns}
+              rows={visibleStagiaires}
+              loading={loading}
+              error={error}
+              onRetry={reload}
+              emptyTitle={search.trim() ? 'Aucun résultat' : 'Aucun stagiaire éligible'}
+              emptyDescription={
+                search.trim()
+                  ? `Aucun stagiaire ne correspond à « ${search.trim()} ».`
+                  : 'Aucun stagiaire n’est rattaché à la formation de cette évaluation.'
+              }
+            />
+          </div>
+        </>
       ) : (
         <div className="card-root flex items-center justify-center border border-stroke px-6 py-20 text-sm text-body dark:border-white/10 dark:text-body-dark">
           Sélectionnez une évaluation pour saisir les notes.

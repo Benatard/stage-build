@@ -64,6 +64,7 @@ type EntityManagerProps<T extends { id: string }> = {
   toolbar?: ReactNode;
   filterRow?: (row: T) => boolean;
   transform?: (values: Record<string, string | boolean>) => Record<string, unknown>;
+  toFormValues?: (row: T) => Partial<Record<string, string | boolean>>;
   onCreateOverride?: (values: Record<string, string | boolean>) => Promise<T | null>;
   onChanged?: () => void;
   selectable?: boolean;
@@ -134,6 +135,7 @@ export function EntityManager<T extends { id: string }>({
   toolbar,
   filterRow,
   transform,
+  toFormValues,
   onCreateOverride,
   onChanged,
   selectable = false,
@@ -213,9 +215,13 @@ export function EntityManager<T extends { id: string }>({
   }
 
   function openEdit(row: T) {
+    const overrides = toFormValues?.(row) ?? {};
     const initial: Record<string, string | boolean> = {};
     fields.forEach((field) => {
-      initial[field.name] = toFormValue(field, (row as Record<string, unknown>)[field.name]);
+      initial[field.name] =
+        field.name in overrides
+          ? (overrides[field.name] as string | boolean)
+          : toFormValue(field, (row as Record<string, unknown>)[field.name]);
     });
     setValues(initial);
     setEditing(row);

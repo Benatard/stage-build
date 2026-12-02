@@ -1,20 +1,32 @@
 import { useMemo } from 'react';
 import { Badge, statusTone } from '@/components/ui/Badge';
-import { EntityManager } from '@/components/ui/EntityManager';
+import {
+  buildEntityPayload,
+  EntityManager,
+  type EntityField,
+} from '@/components/ui/EntityManager';
+import { useNow } from '@/hooks/useNow';
 import { useReferenceData } from '@/hooks/useReferenceData';
-import type { Seance } from '@/types/domain';
+import type { Seance, SeanceStatus } from '@/types/domain';
 import { formatDate, formatTime, fullName } from '@/utils/format';
 import { buildOptions } from '@/utils/options';
+import { resolveSeanceStatus } from '@/utils/seance';
 
-const statusOptions = [
+const statusOptions: Array<{ value: SeanceStatus; label: string }> = [
   { value: 'planifiee', label: 'Planifiée' },
   { value: 'en_cours', label: 'En cours' },
   { value: 'terminee', label: 'Terminée' },
   { value: 'annulee', label: 'Annulée' },
 ];
 
+const formStatusOptions = [
+  { value: 'auto', label: 'Automatique (selon la date et les horaires)' },
+  { value: 'annulee', label: 'Annulée' },
+];
+
 export default function SeancesPage() {
   const { data } = useReferenceData();
+  const now = useNow();
 
   const moduleOptions = useMemo(
     () =>
@@ -37,12 +49,32 @@ export default function SeancesPage() {
     [data.users],
   );
 
+  const fields: EntityField[] = [
+    { name: 'module_id', label: 'Module', type: 'select', options: moduleOptions, required: true },
+    { name: 'promotion_id', label: 'Promotion', type: 'select', options: promotionOptions },
+    { name: 'title', label: 'Intitulé de la séance', type: 'text', fullWidth: true },
+    { name: 'date', label: 'Date', type: 'date', required: true },
+    { name: 'start_time', label: 'Heure de début', type: 'time' },
+    { name: 'end_time', label: 'Heure de fin', type: 'time' },
+    { name: 'room', label: 'Salle', type: 'text' },
+    { name: 'formateur_id', label: 'Formateur', type: 'select', options: formateurOptions },
+    {
+      name: 'status',
+      label: 'Statut',
+      type: 'select',
+      options: formStatusOptions,
+      required: true,
+      defaultValue: 'auto',
+      hint: 'Le statut passe automatiquement à « En cours » puis « Terminée » selon la date et les horaires. Choisissez « Annulée » pour bloquer la séance.',
+    },
+  ];
+
   return (
     <EntityManager<Seance>
       table="seances"
       eyebrow="Pédagogie"
       title="Séances"
-      description="Planifiez les séances, les salles et les formateurs. Les présences s’appuient sur ce planning."
+      description="Planifiez les séances, les salles et les formateurs. Le statut est calculé automatiquement selon la date et les horaires. Les présences s’appuient sur ce planning."
       createLabel="Nouvelle séance"
       order="date.desc"
       rowLabel={(row) => row.title ?? row.date}
@@ -51,6 +83,20 @@ export default function SeancesPage() {
         const module = data.modules.find((item) => item.id === row.module_id);
         return [row.title, row.room, module?.name, row.date].filter(Boolean).join(' ');
       }}
+      transform={(values) => {
+        const payload = buildEntityPayload(fields, values);
+        payload.status =
+          values.status === 'annulee'
+            ? 'annulee'
+            : resolveSeanceStatus({
+                date: String(values.date ?? ''),
+                start_time: values.start_time ? String(values.start_time) : null,
+                end_time: values.end_time ? String(values.end_time) : null,
+                status: 'planifiee',
+              });
+        return payload;
+      }}
+      toFormValues={(row) => ({ status: row.status === 'annulee' ? 'annulee' : 'auto' })}
       columns={[
         {
           key: 'title',
@@ -83,24 +129,17 @@ export default function SeancesPage() {
         {
           key: 'status',
           header: 'Statut',
-          render: (row) => (
-            <Badge tone={statusTone(row.status)}>
-              {statusOptions.find((option) => option.value === row.status)?.label ?? row.status}
-            </Badge>
-          ),
+          render: (row) => {
+            const status = resolveSeanceStatus(row, now);
+            return (
+              <Badge tone={statusTone(status)}>
+                {statusOptions.find((option) => option.value === status)?.label ?? status}
+              </Badge>
+            );
+          },
         },
       ]}
-      fields={[
-        { name: 'module_id', label: 'Module', type: 'select', options: moduleOptions, required: true },
-        { name: 'promotion_id', label: 'Promotion', type: 'select', options: promotionOptions },
-        { name: 'title', label: 'Intitulé de la séance', type: 'text', fullWidth: true },
-        { name: 'date', label: 'Date', type: 'date', required: true },
-        { name: 'start_time', label: 'Heure de début', type: 'time' },
-        { name: 'end_time', label: 'Heure de fin', type: 'time' },
-        { name: 'room', label: 'Salle', type: 'text' },
-        { name: 'formateur_id', label: 'Formateur', type: 'select', options: formateurOptions },
-        { name: 'status', label: 'Statut', type: 'select', options: statusOptions, required: true, defaultValue: 'planifiee' },
-      ]}
+      fields={fields}
     />
   );
 }

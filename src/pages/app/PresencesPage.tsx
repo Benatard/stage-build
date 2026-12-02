@@ -7,6 +7,7 @@ import { Select } from '@/components/ui/Form';
 import { DataTable, type TableColumn } from '@/components/ui/DataTable';
 import { useAuth } from '@/context/AuthContext';
 import { useForgeTable } from '@/hooks/useForgeTable';
+import { useNow } from '@/hooks/useNow';
 import { useReferenceData } from '@/hooks/useReferenceData';
 import { dataService } from '@/services/data.service';
 import { PRESENCE_OPTIONS, optionLabel } from '@/config/options';
@@ -14,6 +15,7 @@ import type { Presence, PresenceStatus } from '@/types/domain';
 import { confirmAction, notifyError, notifySuccess } from '@/utils/alerts';
 import { downloadExcel, safeFilenamePart } from '@/utils/document-export';
 import { formatDate, formatTime, fullName, percentage } from '@/utils/format';
+import { resolveSeanceStatus } from '@/utils/seance';
 
 type Draft = {
   status: PresenceStatus;
@@ -24,11 +26,13 @@ type Draft = {
 export default function PresencesPage() {
   const { data } = useReferenceData();
   const { user, activeInstitution } = useAuth();
+  const now = useNow();
   const [seanceId, setSeanceId] = useState('');
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [saving, setSaving] = useState(false);
 
   const seance = data.seances.find((item) => item.id === seanceId);
+  const seanceStatus = seance ? resolveSeanceStatus(seance, now) : null;
 
   const { rows: existing, loading, error, reload } = useForgeTable<Presence>('presences', {
     filters: { seance_id: seanceId },
@@ -338,8 +342,14 @@ export default function PresencesPage() {
               </span>
               <span>
                 Statut :{' '}
-                <Badge tone={statusTone(seance.status)}>
-                  {seance.status.replace('_', ' ')}
+                <Badge tone={statusTone(seanceStatus)}>
+                  {seanceStatus === 'en_cours'
+                    ? 'En cours'
+                    : seanceStatus === 'terminee'
+                      ? 'Terminée'
+                      : seanceStatus === 'annulee'
+                        ? 'Annulée'
+                        : 'Planifiée'}
                 </Badge>
               </span>
             </div>
